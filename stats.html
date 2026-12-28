@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stats - Rhythm trainer</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('r-trainer') || '{}').theme
+    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+<style>
+body { display: block; }
+main { max-width: 1100px; margin: 0 auto; gap: 18px; }
+header { align-items: center; }
+#back { padding: 8px 15px; border: 1px solid var(--ink); border-radius: 5px; color: inherit; text-decoration: none; }
+#filters { display: flex; flex-wrap: wrap; gap: 10px 18px; }
+.field { min-width: 0; }
+.field select { height: 40px; max-width: 100%; font-size: 16px; }
+section { position: relative; padding: 16px 18px; border-radius: 8px; background: var(--panel); }
+section > p { font-size: 14px; color: var(--muted); }
+#tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+#tiles dt, #tiles small { font-size: 13px; color: var(--muted); }
+#tiles dd { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.2; }
+#tiles small { display: block; font-weight: 400; line-height: 1.35; }
+#plot { margin-top: 8px; touch-action: pan-y; }
+svg { display: block; width: 100%; }
+svg text { font-size: 12px; fill: var(--muted); }
+.grid { stroke: var(--line); }
+.goal { stroke: var(--ink); stroke-dasharray: 5 4; opacity: .6; }
+.run { fill: var(--ontime); opacity: .45; }
+.trend { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; }
+.point { fill: var(--ink); stroke: var(--panel); stroke-width: 2; }
+#days { margin-top: 10px; }
+#days rect { rx: 2px; fill: var(--quiet); }
+#days .l1 { fill: color-mix(in srgb, var(--ink) 35%, var(--quiet)); }
+#days .l2 { fill: color-mix(in srgb, var(--ink) 65%, var(--quiet)); }
+#days .l3 { fill: var(--ink); }
+table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+th { font-weight: 400; color: var(--muted); font-size: 13px; }
+th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); vertical-align: top; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+td small { display: block; color: var(--muted); }
+#more { margin-top: 12px; padding: 8px 15px; border: 1px solid var(--ink); border-radius: 5px; background: none; }
+#hover { position: absolute; padding: 4px 9px; border-radius: 4px; background: var(--ink); color: var(--panel); font-size: 13px; white-space: pre; pointer-events: none; z-index: 1; }
+[hidden] { display: none !important; }
+@media (max-width: 640px) {
+  main { padding: 14px; }
+  #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wide { display: none; }
+  th, td { padding: 6px 4px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header><h2>Stats</h2><a id="back">Back to playing</a></header>
+  <section id="empty" hidden><p>No runs yet. Play a lesson to the end, and it will show up here.</p></section>
+  <div id="filters">
+    <div class="field"><label for="lesson">Lesson</label><select id="lesson"></select></div>
+    <div class="field"><label for="range">Time</label><select id="range">
+      <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 3 months</option>
+      <option value="365">Last 12 months</option><option value="0">All time</option></select></div>
+    <div class="field"><label for="group">Average per</label><select id="group">
+      <option value="day">Day</option><option value="week">Week</option><option value="month">Month</option></select></div>
+  </div>
+  <section class="body"><dl id="tiles" style="margin:0"></dl></section>
+  <section class="body">
+    <h3>Steadiness over time</h3>
+    <p id="chart-note"></p>
+    <div id="plot"></div>
+  </section>
+  <section class="body">
+    <h3>Practice days</h3>
+    <p id="streak"></p>
+    <div id="days"></div>
+  </section>
+  <section class="body">
+    <h3>Progress in each lesson</h3>
+    <p>All time. Compares your first runs with your latest runs, up to 5 of each.</p>
+    <table id="lessons"></table>
+  </section>
+  <section class="body">
+    <h3>Runs</h3>
+    <table id="runs"></table>
+    <button id="more" type="button">Show more</button>
+  </section>
+  <div id="hover" hidden></div>
+</main>
+
+<script src="core.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const DAY = 864e5;
+const read = (key) => JSON.parse(localStorage.getItem(key) || '{}').runs || [];
+const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+const ms = (x) => `±${x.toFixed(0)} ms`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// Older runs have no `sec` or `hit`. Use the length of the lesson, and count them as complete.
+const RUNS = [...read('r-trainer'), ...read('r-trainer-mobile').map((r) => ({ ...r, phone: true }))].map((r) => {
+  const bars = Core.LESSONS.find((l) => l.id === r.id)?.bars ?? 16;
+  return { sec: (bars * 240) / r.bpm, hit: 1, ...r, how: [r.phone ? 'phone' : r.oneKey ? 'one key' : '', r.custom ? 'changed' : ''].filter(Boolean).join(', ') };
+}).sort((a, b) => a.at - b.at);
+// With many missed strums the timing says little, so such a run counts only as practice time.
+const fair = (r) => r.hit >= 0.9;
+
+// ---------- Dates, in local time ----------
+function startOf(at, unit) {
+  const d = new Date(at);
+  d.setHours(0, 0, 0, 0);
+  if (unit === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Monday
+  if (unit === 'month') d.setDate(1);
+  return +d;
+}
+const addDays = (at, n) => { const d = new Date(at); d.setDate(d.getDate() + n); return +d; };
+const date = (at, opt = { month: 'short', day: 'numeric' }) => new Date(at).toLocaleDateString('en', opt);
+const time = (sec) => (sec < 3600 ? `${Math.round(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`);
+const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+function groups(runs, unit) {
+  const map = new Map();
+  for (const r of runs) { const k = startOf(r.at, unit); map.set(k, [...(map.get(k) || []), r]); }
+  return [...map].map(([start, list]) => ({ start, list, at: mean(list.map((r) => r.at)), sd: mean(list.map((r) => r.sd)) }));
+}
+
+// ---------- Tiles and chart ----------
+let picked = [], shownRuns = 10, points = [];
+function update() {
+  const days = +$('range').value, now = Date.now();
+  const from = days ? addDays(startOf(now, 'day'), 1 - days) : startOf(RUNS[0].at, 'day');
+  picked = RUNS.filter((r) => r.at >= from && (!$('lesson').value || r.id === $('lesson').value));
+  const good = picked.filter(fair);
+
+  const n = Math.min(10, good.length >> 1), last = good.slice(-10);
+  const best = good.reduce((a, b) => (!a || b.sd < a.sd ? b : a), null);
+  const tile = (name, value, note) => `<div><dt>${name}</dt><dd>${value}<small>${note}</small></dd></div>`;
+  $('tiles').innerHTML =
+    tile('Practice time', time(picked.reduce((s, r) => s + r.sec, 0)), count(picked.length, 'run')) +
+    tile('Days practiced', new Set(picked.map((r) => startOf(r.at, 'day'))).size, days ? `of the last ${days}` : `since ${date(from)}`) +
+    tile('Steadiness now', last.length ? ms(mean(last.map((r) => r.sd))) : '–', !last.length ? 'no runs in this time' :
+      n >= 3 ? `last ${last.length} runs. First ${n}: ${ms(mean(good.slice(0, n).map((r) => r.sd)))}` : `last ${count(last.length, 'run')}`) +
+    tile('Best run', best ? ms(best.sd) : '–', best ? `${esc(best.id)}, ${best.bpm} BPM` : '');
+  $('chart-note').textContent = `Lower is steadier. The dashed line is the goal, ${Core.GOAL.sd} ms. ${$('lesson').value ? '' : 'Hard lessons and slow tempos raise the numbers, so pick one lesson for a fair comparison.'}`;
+  drawChart(good, from, now);
+  shownRuns = 10;
+  drawRuns();
+}
+
+function drawChart(good, from, now) {
+  const w = $('plot').clientWidth, h = 260, L = 34, R = 10, T = 12, B = 24;
+  const top = Math.max(50, Math.min(120, Math.ceil(Math.max(0, ...good.map((r) => r.sd)) / 10) * 10));
+  const x = (at) => L + 6 + ((at - from) / Math.max(DAY, now - from)) * (w - L - R - 12);
+  const y = (sd) => T + (1 - Math.min(sd, top) / top) * (h - T - B);
+  let s = '';
+  for (let v = 0; v <= top; v += top > 60 ? 20 : 10) s += `<line class="grid" x1="${L}" x2="${w - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  const ticks = Math.max(2, Math.floor((w - L) / 110)), span = Math.max(1, Math.round((now - from) / DAY)), step = Math.ceil(span / ticks);
+  for (let d = 0; d < span; d += step) {
+    const at = addDays(from, d);
+    if (x(at) < w - 50) s += `<text x="${x(at)}" y="${h - 6}">${date(at, span > 300 ? { month: 'short', year: 'numeric' } : undefined)}</text>`;
+  }
+  s += good.map((r) => `<circle class="run" cx="${x(r.at)}" cy="${y(r.sd)}" r="3.5"/>`).join('');
+  s += `<line class="goal" x1="${L}" x2="${w - R}" y1="${y(Core.GOAL.sd)}" y2="${y(Core.GOAL.sd)}"/>`;
+  points = groups(good, $('group').value).map((g) => ({ ...g, x: x(g.at), y: y(g.sd) }));
+  s += `<polyline class="trend" points="${points.map((p) => `${p.x},${p.y}`).join(' ')}"/>` + points.map((p) => `<circle class="point" cx="${p.x}" cy="${p.y}" r="5"/>`).join('');
+  if (!good.length) s += `<text x="${w / 2}" y="${h / 2}" text-anchor="middle">No runs in this time</text>`;
+  $('plot').innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="Steadiness in ms, average per ${$('group').value}">${s}</svg>`;
+}
+
+function hover(text, x, y) {
+  const tip = $('hover'), box = document.querySelector('main').getBoundingClientRect();
+  tip.hidden = !text;
+  if (!text) return;
+  tip.textContent = text;
+  document.querySelector('main').style.position = 'relative';
+  tip.style.left = `${Math.max(4, Math.min(box.width - tip.offsetWidth - 4, x - box.left - tip.offsetWidth / 2))}px`;
+  tip.style.top = `${y - box.top - tip.offsetHeight - 12}px`;
+}
+for (const type of ['pointermove', 'pointerdown']) $('plot').addEventListener(type, (ev) => {
+  const box = $('plot').getBoundingClientRect(), mx = ev.clientX - box.left;
+  const p = points.reduce((a, b) => (!a || Math.abs(b.x - mx) < Math.abs(a.x - mx) ? b : a), null);
+  if (!p) return hover('');
+  const unit = $('group').value;
+  const name = unit === 'month' ? date(p.start, { month: 'long', year: 'numeric' }) : unit === 'week' ? `Week of ${date(p.start)}` : date(p.start);
+  hover(`${name}: ${ms(p.sd)}, ${count(p.list.length, 'run')}`, box.left + p.x, box.top + p.y);
+});
+$('plot').addEventListener('pointerleave', () => hover(''));
+
+// ---------- Practice days ----------
+function drawDays() {
+  const byDay = new Map(groups(RUNS, 'day').map((g) => [g.start, g.list]));
+  const today = startOf(Date.now(), 'day');
+  let now = 0, longest = 0, row = 0;
+  for (let d = byDay.has(today) ? today : addDays(today, -1); byDay.has(d); d = addDays(d, -1)) now++;
+  for (let d = startOf(RUNS[0].at, 'day'); d <= today; d = addDays(d, 1)) { row = byDay.has(d) ? row + 1 : 0; longest = Math.max(longest, row); }
+  $('streak').textContent = `${count(now, 'day')} in a row now, ${longest} at most. Darker means more practice.`;
+
+  const w = $('days').clientWidth, L = 30, cell = 15, weeks = Math.min(53, Math.floor((w - L) / cell));
+  const first = addDays(startOf(today, 'week'), -7 * (weeks - 1));
+  let s = '', lastMonth = -40;
+  ['Mon', 'Wed', 'Fri'].forEach((d, i) => { s += `<text x="0" y="${18 + i * 2 * cell + 11}">${d}</text>`; });
+  for (let i = 0, d = first; d <= today; i++, d = addDays(d, 1)) {
+    const x = L + Math.floor(i / 7) * cell, min = (byDay.get(d) || []).reduce((a, r) => a + r.sec, 0) / 60;
+    if (new Date(d).getDate() === 1 && x - lastMonth > 28 && x < w - 24) { s += `<text x="${x}" y="11">${date(d, { month: 'short' })}</text>`; lastMonth = x; }
+    s += `<rect class="${min ? (min < 5 ? 'l1' : min < 15 ? 'l2' : 'l3') : ''}" x="${x}" y="${18 + (i % 7) * cell}" width="${cell - 2}" height="${cell - 2}" data-tip="${date(d)}: ${min ? `${time(min * 60)}, ${count(byDay.get(d).length, 'run')}` : 'no practice'}"/>`;
+  }
+  $('days').innerHTML = `<svg viewBox="0 0 ${w} ${20 + 7 * cell}" height="${20 + 7 * cell}" role="img" aria-label="Practice on each day">${s}</svg>`;
+}
+for (const type of ['pointermove', 'pointerdown']) $('days').addEventListener(type, (ev) => {
+  const box = ev.target.getBoundingClientRect();
+  hover(ev.target.dataset.tip || '', box.left + box.width / 2, box.top);
+});
+$('days').addEventListener('pointerleave', () => hover(''));
+
+// ---------- Tables ----------
+const name = (r) => `${esc(r.id)}${r.how ? `<small>${r.how}</small>` : ''}`;
+function drawLessons() {
+  const map = new Map();
+  for (const r of RUNS.filter(fair)) { const k = `${r.id}|${r.how}`; map.set(k, [...(map.get(k) || []), r]); }
+  const order = (l) => Core.LESSONS.findIndex((x) => x.id === l[0].id);
+  $('lessons').innerHTML = '<tr><th>Lesson</th><th class="wide">Runs</th><th>First</th><th>Latest</th><th>Change</th><th class="wide">Best</th></tr>' +
+    [...map.values()].sort((a, b) => order(a) - order(b)).map((list) => {
+      const n = Math.min(5, list.length >> 1), avg = (l) => mean(l.map((r) => r.sd));
+      const a = n ? avg(list.slice(0, n)) : null, b = avg(list.slice(n ? -n : 0)), change = n >= 3 ? Math.round((b / a - 1) * 100) : null;
+      return `<tr><td>${name(list[0])}</td><td class="wide">${list.length}</td><td>${n ? ms(a) : '–'}</td><td>${ms(b)}</td><td>${
+        change === null ? 'needs 6 runs' : change === 0 ? 'same' : `${Math.abs(change)}% ${change < 0 ? 'steadier' : 'less steady'}`}</td><td class="wide">${ms(Math.min(...list.map((r) => r.sd)))}</td></tr>`;
+    }).join('');
+}
+function drawRuns() {
+  const list = picked.slice(-shownRuns).reverse();
+  $('runs').innerHTML = '<tr><th>Lesson</th><th>BPM</th><th>Steadiness</th><th class="wide">Average</th><th class="wide">Strums played</th><th>When</th></tr>' + list.map((r) =>
+    `<tr><td>${name(r)}</td><td>${r.bpm}</td><td>${ms(r.sd)}${r.pass ? ' ✓' : ''}</td><td class="wide">${r.lean === undefined ? '–' : `${Math.abs(r.lean).toFixed(0)} ms ${r.lean < 0 ? 'early' : 'late'}`}</td><td class="wide">${
+      Math.round(r.hit * 100)}%</td><td>${date(r.at)}<small>${new Date(r.at).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}</small></td></tr>`).join('');
+  $('more').hidden = shownRuns >= picked.length;
+}
+$('more').onclick = () => { shownRuns += 20; drawRuns(); };
+
+// ---------- Start ----------
+$('back').href = location.hash === '#mobile' ? 'mobile.html' : 'index.html';
+if (RUNS.length) {
+  const used = Core.LESSONS.filter((l) => RUNS.some((r) => r.id === l.id));
+  $('lesson').append(new Option('All lessons', ''), ...used.map((l) => new Option(l.name, l.id)));
+  $('range').value = 30;
+  $('lesson').onchange = $('group').onchange = update;
+  $('range').onchange = () => { $('group').value = { 7: 'day', 30: 'day', 90: 'week', 365: 'month', 0: 'month' }[$('range').value]; update(); };
+  const draw = () => { update(); drawDays(); };
+  draw();
+  drawLessons();
+  let width = innerWidth;
+  addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; draw(); } }); // phones resize on scroll
+} else {
+  $('empty').hidden = false;
+  $('filters').hidden = true;
+  for (const e of document.querySelectorAll('.body')) e.hidden = true;
+}
+</script>
+</body>
+</html>

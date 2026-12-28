@@ -269,8 +269,8 @@ function finish() {
   const custom = isCustom();
   const last = store.runs.findLast((r) => r.id === lesson.id && r.oneKey === cfg.oneKey && r.custom === custom && r.bpm === cfg.bpm);
   const notes = Core.feedback(plan, hits, s, { calibrated: store.offset !== null, lastSd: last?.sd });
-  if (s.sd !== null) store.runs.push({ id: lesson.id, custom, oneKey: cfg.oneKey, bpm: cfg.bpm, sd: s.sd, pass: !custom && advice.pass === true, at: Date.now() });
-  store.runs = store.runs.slice(-1000);
+  if (s.sd !== null) store.runs.push({ id: lesson.id, custom, oneKey: cfg.oneKey, bpm: cfg.bpm, sd: s.sd, lean: s.lean, hit: 1 - s.missed / s.n, sec: plan.total, pass: !custom && advice.pass === true, at: Date.now() });
+  store.runs = store.runs.slice(-10000);
   save();
   drawPath();
   showResult(s, advice);

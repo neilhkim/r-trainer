@@ -54,7 +54,7 @@ i.early { background: var(--early); } i.late { background: var(--late); } i.onti
 .ends { display: flex; justify-content: space-between; margin-top: 4px; font-size: 13px; color: #9fabac; }
 #count { text-align: center; font-size: 72px; line-height: 1; font-weight: 600; min-height: 72px; }
 #hint { text-align: center; font-size: 15px; color: #9fabac; }
-#bottom button { flex: 1; font-size: 15px; }
+#bottom button { flex: auto; padding: 0 8px; font-size: 15px; }
 
 #popup { width: calc(100vw - 24px); max-width: 520px; max-height: calc(100dvh - 24px); margin: auto; overflow-y: auto; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); outline: 0; }
 #popup::backdrop { background: rgb(0 0 0 / .55); }
@@ -96,6 +96,7 @@ i.early { background: var(--early); } i.late { background: var(--late); } i.onti
 <div class="row" id="bottom">
   <button id="sound"></button>
   <button id="calibrate"></button>
+  <button id="stats">Stats</button>
 </div>
 
 <dialog id="popup" tabindex="-1" aria-labelledby="popup-title">
@@ -114,7 +115,7 @@ const $ = (id) => document.getElementById(id);
 const KEY = 'r-trainer-mobile';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
-const store = { offset: null, lesson: 'Quarter notes', bpm: {}, lastSd: {}, sound: true, ...saved };
+const store = { offset: null, lesson: 'Quarter notes', bpm: {}, lastSd: {}, runs: [], sound: true, ...saved };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
 
 // On an iPhone, play even when the mute switch is on.
@@ -256,7 +257,12 @@ function finish() {
   const id = `${lesson.id} ${plan.bpm}`;
   const { good, tips } = Core.feedback(plan, hits, s, { calibrated: store.offset !== null, lastSd: store.lastSd[id] });
   const advice = Core.advise(s, plan.bpm, lesson.bpm, lesson.oneKey);
-  if (s.sd !== null) { store.lastSd[id] = s.sd; save(); }
+  if (s.sd !== null) {
+    store.lastSd[id] = s.sd;
+    store.runs.push({ id: lesson.id, bpm: plan.bpm, sd: s.sd, lean: s.lean, hit: 1 - s.missed / s.n, sec: plan.total, pass: advice.pass === true, at: Date.now() });
+    store.runs = store.runs.slice(-10000);
+    save();
+  }
   const stats = s.sd === null ? '' : `±${s.sd.toFixed(0)} ms (goal ${Core.GOAL.sd}), ${Math.abs(s.lean).toFixed(0)} ms ${s.lean < 0 ? 'early' : 'late'} on average`;
   const buttons = [['Play again', start]];
   if (advice.bpm !== plan.bpm) buttons.push([`Play at ${advice.bpm} BPM`, () => { openLesson(lesson, advice.bpm); start(); }]);
@@ -308,6 +314,7 @@ $('faster').onclick = () => step(5);
 $('go').onclick = () => { if (!starting) run ? stop() : start(); };
 const calibrate = () => { if (starting) return; openLesson(CALIBRATION, 90); start(); };
 $('calibrate').onclick = calibrate;
+$('stats').onclick = () => { location.href = 'stats.html#mobile'; };
 $('sound').onclick = () => { store.sound = !store.sound; save(); nameButtons(); };
 function nameButtons() {
   $('sound').textContent = `Tap sound: ${store.sound ? 'on' : 'off'}`;
