@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rhythm trainer</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  // Set the theme before the page draws. Without a saved choice, use the system setting.
+  document.documentElement.dataset.theme = JSON.parse(localStorage.getItem('r-trainer') || '{}').theme
+    || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+</script>
+</head>
+<body>
+<aside>
+  <h1>Rhythm trainer</h1>
+  <nav id="path" aria-label="Lessons"></nav>
+</aside>
+
+<main>
+  <header>
+    <div>
+      <h2 id="title"></h2>
+      <p id="aim"></p>
+    </div>
+    <button id="go" type="button"><span id="go-label">Start</span><kbd id="go-key">Space</kbd></button>
+  </header>
+
+  <div id="controls">
+    <div class="field">
+      <label for="bpm">Tempo</label>
+      <div class="stepper">
+        <button type="button" data-step="-5" aria-label="5 slower">−</button>
+        <input id="bpm" type="number" min="30" max="220">
+        <button type="button" data-step="5" aria-label="5 faster">+</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="click">Click</label>
+      <select id="click">
+        <option value="beats">Every beat</option>
+        <option value="backbeat">2 and 4</option>
+        <option value="one">Beat 1 only</option>
+        <option value="off">Off</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="band">Band</label>
+      <select id="band">
+        <option value="none">None</option>
+        <option value="soft">Soft</option>
+        <option value="simple">Simple</option>
+        <option value="complex">Busy</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="silent">Silent bars</label>
+      <select id="silent">
+        <option value="">None</option>
+        <option value="2/2">2 on, 2 silent</option>
+        <option value="2/6">2 on, 6 silent</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="bars">Length</label>
+      <select id="bars">
+        <option value="8">8 bars</option>
+        <option value="16">16 bars</option>
+        <option value="32">32 bars</option>
+        <option value="64">64 bars</option>
+      </select>
+    </div>
+    <label class="switch"><input id="oneKey" type="checkbox"> One key</label>
+    <details id="edit">
+      <summary>Write your own</summary>
+      <div id="own">
+        <label for="rhythm">Rhythm</label><input id="rhythm" type="text" spellcheck="false" autocomplete="off">
+        <label for="chords">Chords</label><input id="chords" type="text" spellcheck="false" autocomplete="off">
+        <p>
+          <code>|</code> starts a new bar. In the rhythm, <code>D</code> is down, <code>U</code> is up and <code>-</code> is a gap.
+          Use 4, 8, 12 or 16 characters per bar. In the chords, <code>G D</code> changes on beat 3, and <code>.</code> keeps the chord.
+        </p>
+        <p id="own-error" role="alert"></p>
+      </div>
+    </details>
+  </div>
+
+  <section id="meter" aria-label="Timing meter">
+    <div id="held"></div>
+    <div id="scale">
+      <div id="leds"></div>
+      <div id="ticks"><span>50 ms early</span><span>25</span><span>on time</span><span>25</span><span>50 ms late</span></div>
+    </div>
+    <div id="count"></div>
+  </section>
+
+  <section id="sheet" aria-label="Chart to play"></section>
+
+  <section id="report">
+    <div id="chart-head">
+      <h3>Timing of each strum</h3>
+      <ul id="legend">
+        <li><i class="early"></i>early</li>
+        <li><i class="ontime"></i>within 20 ms</li>
+        <li><i class="late"></i>late</li>
+        <li><i class="ontime change"></i>chord or strum change</li>
+        <li><i class="quiet"></i>silent bars</li>
+      </ul>
+    </div>
+    <div id="chart"></div>
+    <div id="tip" hidden></div>
+    <div id="result" aria-live="polite"></div>
+  </section>
+
+  <footer>
+    <p id="keys"></p>
+    <div id="sound">
+      <label>Strum <input type="range" id="v-guitar" min="0" max="1" step="0.05"></label>
+      <label>Click <input type="range" id="v-click" min="0" max="1" step="0.05"></label>
+      <label>Band <input type="range" id="v-band" min="0" max="1" step="0.05"></label>
+      <label class="switch"><input id="playhead" type="checkbox"> Moving line</label>
+      <button id="calibrate" type="button">Calibrate</button>
+      <button id="theme" type="button"></button>
+      <span id="delay"></span>
+    </div>
+  </footer>
+</main>
+
+<dialog id="popup" tabindex="-1" aria-labelledby="popup-title">
+  <h2 id="popup-title"></h2>
+  <ul id="popup-good"></ul>
+  <h3 id="popup-work">Work on this next</h3>
+  <ol id="popup-tips"></ol>
+  <div id="popup-buttons"></div>
+</dialog>
+
+<script src="core.js"></script>
+<script src="audio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

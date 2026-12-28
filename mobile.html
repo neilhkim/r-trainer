@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rhythm trainer</title>
+<meta name="claude:search" content="Rhythm trainer for phones. Pick a lesson and a tempo, then tap one big pad in time with a metronome or a band. It shows how many milliseconds early or late each tap is, and gives feedback at the end. Also known as a timing, metronome or strumming practice app.">
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#e6eae9, #171c1e); --panel: light-dark(#f7f8f7, #20272a);
+  --ink: light-dark(#1a2123, #e6ebea); --muted: light-dark(#566164, #9daaac);
+  --line: light-dark(#cbd3d2, #39454a); --quiet: light-dark(#dde3e2, #2e393d);
+  --early: light-dark(#1f6fb5, #4a96e0); --late: light-dark(#b8560a, #dd7628); --ontime: light-dark(#7d8889, #8b9799);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; margin: 0; }
+html, body { height: 100%; overflow: hidden; }
+body { height: 100dvh; display: flex; flex-direction: column; gap: 10px; padding: 12px; background: var(--page); color: var(--ink);
+  font: 16px/1.4 Bahnschrift, "DIN Alternate", system-ui, sans-serif; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+button, select { font: inherit; color: inherit; height: 46px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+button { padding: 0 14px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+#lesson { width: 100%; padding: 0 10px; }
+.row { display: flex; align-items: center; gap: 8px; }
+#bpm { flex: 1; text-align: center; font-size: 20px; font-weight: 600; white-space: nowrap; }
+#go { flex: 1.4; background: var(--ink); color: var(--panel); font-size: 18px; font-weight: 600; }
+#aim { color: var(--muted); font-size: 15px; min-height: 42px; }
+
+/* Two bars: the one you play and the next one */
+.bar { position: relative; height: 98px; padding-top: 4px; background: var(--panel); border-left: 2px solid var(--ink); }
+.bar.silent { background: var(--quiet); }
+.chords { position: relative; height: 28px; margin: 0 8px; font-size: 21px; font-weight: 600; }
+.chords b { position: absolute; }
+.slots { display: grid; grid-template-columns: repeat(var(--n), 1fr); }
+.slot { text-align: center; }
+.slot svg { display: block; margin: 0 auto; height: 30px; width: 14px; fill: none; stroke: var(--ink); stroke-width: 1.8; }
+.slot.beat svg { stroke-width: 3.2; }
+.slot.U svg { transform: rotate(180deg); }
+.spread { position: relative; height: 14px; }
+.spread i { position: absolute; top: 3px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; }
+.tally { height: 16px; font-size: 13px; line-height: 16px; color: var(--muted); }
+i.early { background: var(--early); } i.late { background: var(--late); } i.ontime { background: var(--ontime); }
+#line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: .55; }
+
+#pad { flex: 1; min-height: 130px; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; border-radius: 12px;
+  border: 1px solid #39454a; background: #12181a; color: #e9eeed; touch-action: none; }
+#pad.hit { background: #2b373b; }
+#leds { display: grid; grid-template-columns: repeat(21, 1fr); gap: 3px; }
+#leds i { height: 24px; border-radius: 2px; background: #283235; }
+#leds i:nth-child(11) { height: 32px; margin-top: -8px; }
+#leds i.early { background: #58a9f7; } #leds i.late { background: #ff9748; } #leds i.ontime { background: #41dd87; }
+.ends { display: flex; justify-content: space-between; margin-top: 4px; font-size: 13px; color: #9fabac; }
+#count { text-align: center; font-size: 72px; line-height: 1; font-weight: 600; min-height: 72px; }
+#hint { text-align: center; font-size: 15px; color: #9fabac; }
+#bottom button { flex: 1; font-size: 15px; }
+
+#popup { width: calc(100vw - 24px); max-width: 520px; max-height: calc(100dvh - 24px); margin: auto; overflow-y: auto; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); outline: 0; }
+#popup::backdrop { background: rgb(0 0 0 / .55); }
+#popup.wait { pointer-events: none; }
+#popup h2 { font-size: 23px; line-height: 1.15; }
+#popup-stats { margin-top: 4px; color: var(--muted); }
+#popup ul, #popup ol { margin-top: 12px; padding-left: 20px; }
+#popup ul:empty, #popup ol:empty { display: none; }
+#popup ol li { margin-bottom: 12px; }
+#popup ol b { display: block; }
+#popup ol span { color: var(--muted); }
+#popup-buttons { display: grid; gap: 8px; margin-top: 16px; }
+#popup-buttons button:first-child { background: var(--ink); color: var(--panel); }
+
+@media (orientation: landscape) and (max-height: 520px) {
+  body { display: grid; grid-template: auto auto auto 1fr / 1fr 1fr; gap: 6px 10px; padding: 8px; }
+  #aim, #bottom { display: none; }
+  .bar { height: 82px; padding-top: 0; }
+  .chords { height: 22px; font-size: 17px; }
+  #pad { grid-area: 1 / 2 / 5 / 3; }
+}
+</style>
+</head>
+<body>
+<select id="lesson" aria-label="Lesson"></select>
+<div class="row">
+  <button id="slower" aria-label="5 slower">−</button>
+  <div id="bpm"></div>
+  <button id="faster" aria-label="5 faster">+</button>
+  <button id="go">Start</button>
+</div>
+<p id="aim"></p>
+<div id="sheet"><div class="bar"></div><div class="bar" style="margin-top:8px"></div></div>
+<div id="pad">
+  <div><div id="leds"></div><div class="ends"><span>early</span><span>on time</span><span>late</span></div></div>
+  <div id="count"></div>
+  <div id="hint">Tap here once for every arrow</div>
+</div>
+<div class="row" id="bottom">
+  <button id="sound"></button>
+  <button id="calibrate"></button>
+</div>
+
+<dialog id="popup" tabindex="-1" aria-labelledby="popup-title">
+  <h2 id="popup-title"></h2>
+  <p id="popup-stats"></p>
+  <ul id="popup-good"></ul>
+  <ol id="popup-tips"></ol>
+  <div id="popup-buttons"></div>
+</dialog>
+
+<script src="core.js"></script>
+<script src="audio.js"></script>
+<script>
+// Phone version: one pad to tap. The chords and the strum direction follow the lesson.
+const $ = (id) => document.getElementById(id);
+const KEY = 'r-trainer-mobile';
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+const store = { offset: null, lesson: 'Quarter notes', bpm: {}, lastSd: {}, sound: true, ...saved };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {} };
+
+// On an iPhone, play even when the mute switch is on.
+if (navigator.audioSession) navigator.audioSession.type = 'playback';
+const player = createPlayer({ guitar: 0.8, click: 0.6, band: 0.5 });
+
+// The chord lessons train the left hand, so they are left out here.
+const STAGES = Core.STAGES.map(([stage]) => stage).filter((s) => s !== 'Change chords');
+const LESSONS = Core.LESSONS.filter((l) => STAGES.includes(l.stage));
+const CALIBRATION = { ...Core.CALIBRATION, aim: 'Tap on each click for 16 bars, the way you normally would.' };
+let lesson, plan, run = null, starting = false;
+
+// ---------- Lesson ----------
+function openLesson(next, bpm = store.bpm[next.id] ?? next.bpm) {
+  stop();
+  lesson = next;
+  if (lesson !== CALIBRATION) { store.lesson = lesson.id; store.bpm[lesson.id] = bpm; save(); }
+  plan = Core.buildPlan({ ...lesson, bpm, oneKey: true });
+  $('lesson').value = lesson.id;
+  $('bpm').textContent = `${bpm} BPM`;
+  $('aim').textContent = lesson.oneKey && lesson !== CALIBRATION ? 'Tap along and relax. The chords change by themselves.' : lesson.aim;
+  resetRows();
+}
+
+// ---------- The two bars ----------
+const ARROW = '<svg viewBox="0 0 16 38" aria-hidden="true"><path d="M8 3v31M2.5 27.5 8 34l5.5-6.5"/></svg>';
+const pretty = (name) => name.replace('#', '♯').replace('b', '♭');
+const rows = [...document.querySelectorAll('.bar')];
+const line = document.createElement('div');
+line.id = 'line';
+let shown = []; // the bar number in each row
+
+function drawRow(i) {
+  if (shown[i % 2] === i || !plan.bars[i]) return;
+  shown[i % 2] = i;
+  const bar = plan.bars[i], n = bar.slots.length, row = rows[i % 2];
+  const chords = bar.changes[0]?.at === 0 ? bar.changes : [{ at: 0, chord: bar.startChord }, ...bar.changes];
+  row.className = `bar ${bar.silent ? 'silent' : ''}`;
+  row.style.setProperty('--n', n);
+  row.innerHTML = `<div class="chords">${chords.map((c) => `<b style="left:${c.at * 100}%">${pretty(c.chord)}</b>`).join('')}</div><div class="slots">${
+    [...bar.slots].map((d, s) => {
+      const beat = s % (n / 4) === 0;
+      return `<div class="slot ${d} ${beat ? 'beat' : ''}">${d === '-' ? '<svg></svg>' : ARROW}<div class="spread"></div><div class="tally">${beat ? s / (n / 4) + 1 : ''}</div></div>`;
+    }).join('')}</div>`;
+}
+function resetRows() { shown = []; drawRow(0); drawRow(1); }
+
+// ---------- Meter ----------
+const kind = (err) => (err < -20 ? 'early' : err > 20 ? 'late' : 'ontime');
+$('leds').innerHTML = '<i></i>'.repeat(21);
+function showLed(err) {
+  for (const led of $('leds').children) led.className = '';
+  if (err !== null) $('leds').children[Math.max(0, Math.min(20, Math.round(err / 5) + 10))].className = kind(err);
+}
+
+// ---------- Running ----------
+async function start() {
+  if (starting) return;
+  starting = true;
+  $('popup').close();
+  player.ctx.resume(); // phones allow sound only if this runs right inside the tap
+  resetRows();
+  showLed(null);
+  $('go').textContent = 'Wait';
+  run = { zero: await player.play(plan), hits: [], extra: 0, waiting: [] };
+  starting = false;
+  $('go').textContent = 'Stop';
+}
+function stop() {
+  if (run) player.stop();
+  run = null;
+  idle();
+}
+function idle() {
+  $('go').textContent = 'Start';
+  $('count').textContent = '';
+  line.remove();
+}
+const songTime = (ms) => player.heardAt(ms) - run.zero - (store.offset || 0) / 1000;
+
+$('pad').addEventListener('pointerdown', (ev) => {
+  ev.preventDefault();
+  $('pad').classList.add('hit');
+  setTimeout(() => $('pad').classList.remove('hit'), 80);
+  const t = run ? songTime(ev.timeStamp) : 0, near = Core.nearest(plan, t);
+  if (store.sound) player.strum(near.chord, near.dir === 'U');
+  if (!run) return;
+  const i = Core.match(plan, run.hits, t);
+  if (i < 0) { if (t > 0 && t < plan.total) run.extra++; return; }
+  const e = plan.events[i], err = (t - e.t) * 1000;
+  run.hits[i] = { err, chordOk: true, dirOk: true };
+  run.waiting.push({ e, err });
+});
+$('pad').addEventListener('click', () => { if (!run && !starting) player.ctx.resume(); });
+
+// Silent bars hold the marks back, so your eyes cannot help.
+function reveal() {
+  for (const { e, err } of run.waiting) {
+    showLed(err);
+    if (shown[e.bar % 2] !== e.bar) continue;
+    const dot = document.createElement('i');
+    dot.className = kind(err);
+    dot.style.left = `${50 + (err / 1000 / (plan.bar / e.slots)) * 100}%`;
+    rows[e.bar % 2].querySelectorAll('.spread')[e.slot].append(dot);
+  }
+  run.waiting = [];
+}
+
+function frame() {
+  requestAnimationFrame(frame);
+  player.sync();
+  if (!run) return;
+  const t = songTime(performance.now());
+  if (t > plan.total + 0.3) return finish();
+  const b = Math.max(0, Math.min(plan.bars.length - 1, Math.floor(t / plan.bar)));
+  drawRow(b);
+  if (t / plan.bar - b >= 0.5) drawRow(b + 1); // keep the last bar and its marks for two beats
+  const quiet = t >= 0 && plan.bars[b].silent;
+  if (quiet) showLed(null);
+  else if (run.waiting.length) reveal();
+
+  const beat = Math.floor(t / plan.beat);
+  $('count').textContent = quiet || beat < -4 || t >= plan.total ? '' : ((beat % 4) + 4) % 4 + 1;
+  if (t < 0 || t >= plan.total || quiet) return line.remove();
+  const { bar, x } = Core.linePlace(plan, t), row = rows[bar % 2];
+  if (line.parentNode !== row) row.append(line);
+  line.style.transform = `translateX(${x * (row.clientWidth - 2)}px)`;
+}
+
+// ---------- End of a run ----------
+function finish() {
+  reveal();
+  const { hits, extra } = run;
+  run = null;
+  idle();
+  const s = { ...Core.score(plan, hits, extra), atChord: null }; // nobody changes chords here
+  if (lesson === CALIBRATION) return finishCalibration(s, hits);
+
+  const id = `${lesson.id} ${plan.bpm}`;
+  const { good, tips } = Core.feedback(plan, hits, s, { calibrated: store.offset !== null, lastSd: store.lastSd[id] });
+  const advice = Core.advise(s, plan.bpm, lesson.bpm, lesson.oneKey);
+  if (s.sd !== null) { store.lastSd[id] = s.sd; save(); }
+  const stats = s.sd === null ? '' : `±${s.sd.toFixed(0)} ms (goal ${Core.GOAL.sd}), ${Math.abs(s.lean).toFixed(0)} ms ${s.lean < 0 ? 'early' : 'late'} on average`;
+  const buttons = [['Play again', start]];
+  if (advice.bpm !== plan.bpm) buttons.push([`Play at ${advice.bpm} BPM`, () => { openLesson(lesson, advice.bpm); start(); }]);
+  const next = LESSONS[LESSONS.indexOf(lesson) + 1];
+  if (next && advice.pass !== false) buttons.push([`Next: ${next.name}`, () => openLesson(next)]);
+  if (store.offset === null) buttons.push(['Calibrate', calibrate]);
+  showPopup(advice.pass === null ? 'Nice, you played to the end' : advice.pass ? 'Passed' : 'Not steady yet', stats, good, tips, [...buttons, ['Close', () => {}]]);
+}
+
+// The middle error is the constant delay from the screen, the sound and your tapping habit.
+function finishCalibration(s, hits) {
+  const errs = hits.filter(Boolean).map((h) => h.err).sort((a, b) => a - b);
+  const ok = errs.length >= s.n * 0.75 && s.sd < 45;
+  if (ok) { store.offset = (store.offset || 0) + errs[errs.length >> 1]; save(); }
+  nameButtons();
+  openLesson(LESSONS.find((l) => l.id === store.lesson));
+  showPopup(ok ? 'Calibrated' : 'Too uneven to use', ok ? `Every tap is now corrected by ${(-store.offset).toFixed(0)} ms.` : 'Try again, and tap on each click.',
+    [], [], [ok ? [`Start: ${lesson.name}`, start] : ['Try again', calibrate], ['Close', () => {}]]);
+}
+
+function showPopup(title, stats, good, tips, buttons) {
+  const el = (tag, ...parts) => { const e = document.createElement(tag); e.append(...parts); return e; };
+  $('popup-title').textContent = title;
+  $('popup-stats').textContent = stats;
+  $('popup-good').replaceChildren(...good.map((g) => el('li', g)));
+  $('popup-tips').replaceChildren(...tips.map((t) => el('li', el('b', t.what), el('span', t.how))));
+  $('popup-buttons').replaceChildren(...buttons.map(([text, act]) => {
+    const b = el('button', text);
+    b.onclick = () => { $('popup').close(); act(); };
+    return b;
+  }));
+  $('popup').classList.add('wait'); // a late tap must not press a button
+  setTimeout(() => $('popup').classList.remove('wait'), 1000);
+  $('popup').showModal();
+  $('popup').focus();
+}
+
+// ---------- Controls ----------
+$('lesson').append(...STAGES.map((stage) => {
+  const g = document.createElement('optgroup');
+  g.label = stage === 'Relax with one key' ? 'Relax' : stage;
+  g.append(...LESSONS.filter((l) => l.stage === stage).map((l) => new Option(l.name, l.id)));
+  return g;
+}));
+$('lesson').onchange = () => openLesson(LESSONS.find((l) => l.id === $('lesson').value));
+const step = (d) => openLesson(lesson, Math.max(30, Math.min(220, plan.bpm + d)));
+$('slower').onclick = () => step(-5);
+$('faster').onclick = () => step(5);
+$('go').onclick = () => { if (!starting) run ? stop() : start(); };
+const calibrate = () => { if (starting) return; openLesson(CALIBRATION, 90); start(); };
+$('calibrate').onclick = calibrate;
+$('sound').onclick = () => { store.sound = !store.sound; save(); nameButtons(); };
+function nameButtons() {
+  $('sound').textContent = `Tap sound: ${store.sound ? 'on' : 'off'}`;
+  $('calibrate').textContent = store.offset === null ? 'Calibrate' : `Calibrated: ${(-store.offset).toFixed(0)} ms`;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+
+nameButtons();
+openLesson(LESSONS.find((l) => l.id === store.lesson) || LESSONS[3]);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
