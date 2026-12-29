@@ -167,6 +167,7 @@ async function start() {
   drawSheet();
   drawChart();
   showLed(null);
+  Hit.start(lesson === Core.CALIBRATION);
   run = { zero: await player.play(plan), hits: [], extra: 0, waiting: [], last: null };
   starting = false;
   $('go-label').textContent = 'Stop';
@@ -180,6 +181,7 @@ function stopRun() {
   idle();
 }
 function idle() {
+  Hit.start();
   $('go-label').textContent = 'Start';
   $('go-key').textContent = 'Space';
   $('count').textContent = '';
@@ -197,11 +199,11 @@ function strum(dir, at) {
   if (!run) return;
 
   const i = Core.match(plan, run.hits, t);
-  if (i < 0) { if (t > 0 && t < plan.total) run.extra++; return; }
+  if (i < 0) { if (t > 0 && t < plan.total) { run.extra++; run.waiting.push({ extra: true }); } return; }
   const e = plan.events[i], err = (t - e.t) * 1000;
   run.hits[i] = { err, chordOk: Core.sameChord(chord, e.chord), dirOk: dir === e.dir };
   run.last = { hit: run.hits[i], e, dir, at };
-  run.waiting.push({ e, err });
+  run.waiting.push({ e, err, i, at, hit: run.hits[i] });
 }
 
 const pretty = (name) => name.replace('#', '♯').replace('b', '♭');
@@ -220,18 +222,23 @@ function fretChord(ev) {
 }
 
 // Shows strums that wait in run.waiting. Silent bars hold them back, so your eyes cannot help.
-function reveal() {
-  for (const p of run.waiting) {
+function reveal(all) {
+  // A strum with a wrong chord waits a moment, because the chord key may still come.
+  const ready = (p) => all || p.extra || p.hit.chordOk || performance.now() - p.at > CHORD_GRACE;
+  while (run.waiting.length && ready(run.waiting[0])) {
+    const p = run.waiting.shift();
+    if (p.extra) { Hit.miss(); continue; }
     const bar = document.querySelectorAll('.bar')[p.e.bar % plan.loop];
     const dot = document.createElement('i');
     dot.className = kind(p.err);
     dot.style.left = `${50 + (p.err / 1000 / (plan.bar / p.e.slots)) * 100}%`; // true scale: where the line was when you strummed
-    bar.querySelectorAll('.spread')[p.e.slot].append(dot);
+    const slot = bar.querySelectorAll('.slot')[p.e.slot];
+    slot.querySelector('.spread').append(dot);
     log.push(p);
     drawDot(p);
     showLed(p.err);
+    Hit.judge(run.hits, p.i, p.err, p.hit.chordOk && p.hit.dirOk, slot, dot);
   }
-  run.waiting = [];
 }
 
 function frame() {
@@ -242,7 +249,7 @@ function frame() {
   if (t > plan.total + 0.3) return finish();
   const b = Math.min(plan.bars.length - 1, Math.floor(t / plan.bar));
   const quiet = t >= 0 && plan.bars[b].silent;
-  if (!quiet && run.waiting.length) reveal();
+  if (!quiet) { reveal(); Hit.passed(plan, run.hits, t); }
   if (quiet) showLed(null);
 
   const beat = Math.floor(t / plan.beat);
@@ -257,8 +264,9 @@ function frame() {
 }
 
 function finish() {
-  reveal();
-  const { hits, extra } = run;
+  reveal(true);
+  const { hits, extra } = run, streak = Hit.best();
+  const praise = Hit.praise(store.runs.filter((r) => r.id === lesson.id).map((r) => r.streak));
   run = null;
   endedAt = performance.now();
   idle();
@@ -269,7 +277,8 @@ function finish() {
   const custom = isCustom();
   const last = store.runs.findLast((r) => r.id === lesson.id && r.oneKey === cfg.oneKey && r.custom === custom && r.bpm === cfg.bpm);
   const notes = Core.feedback(plan, hits, s, { calibrated: store.offset !== null, lastSd: last?.sd });
-  if (s.sd !== null) store.runs.push({ id: lesson.id, custom, oneKey: cfg.oneKey, bpm: cfg.bpm, sd: s.sd, lean: s.lean, hit: 1 - s.missed / s.n, sec: plan.total, pass: !custom && advice.pass === true, at: Date.now() });
+  notes.good.push(...praise);
+  if (s.sd !== null) store.runs.push({ id: lesson.id, streak, custom, oneKey: cfg.oneKey, bpm: cfg.bpm, sd: s.sd, lean: s.lean, hit: 1 - s.missed / s.n, sec: plan.total, pass: !custom && advice.pass === true, at: Date.now() });
   store.runs = store.runs.slice(-10000);
   save();
   drawPath();

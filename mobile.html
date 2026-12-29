@@ -11,7 +11,7 @@
   --page: light-dark(#e6eae9, #171c1e); --panel: light-dark(#f7f8f7, #20272a);
   --ink: light-dark(#1a2123, #e6ebea); --muted: light-dark(#566164, #9daaac);
   --line: light-dark(#cbd3d2, #39454a); --quiet: light-dark(#dde3e2, #2e393d);
-  --early: light-dark(#1f6fb5, #4a96e0); --late: light-dark(#b8560a, #dd7628); --ontime: light-dark(#7d8889, #8b9799);
+  --early: light-dark(#1f6fb5, #4a96e0); --late: light-dark(#b8560a, #dd7628); --ontime: light-dark(#1d8a4a, #2cb469);
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -42,6 +42,10 @@ button { padding: 0 14px; }
 .spread i { position: absolute; top: 3px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; }
 .tally { height: 16px; font-size: 13px; line-height: 16px; color: var(--muted); }
 i.early { background: var(--early); } i.late { background: var(--late); } i.ontime { background: var(--ontime); }
+.spread i.ontime { top: 2px; width: 10px; height: 10px; margin-left: -5px; }
+.spread b { position: absolute; border-radius: 50%; pointer-events: none; }
+.spread .ring { top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid var(--ontime); }
+.spread .spark { top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; background: var(--ontime); }
 #line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: .55; }
 
 #pad { flex: 1; min-height: 130px; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; border-radius: 12px;
@@ -53,7 +57,9 @@ i.early { background: var(--early); } i.late { background: var(--late); } i.onti
 #leds i.early { background: #58a9f7; } #leds i.late { background: #ff9748; } #leds i.ontime { background: #41dd87; }
 .ends { display: flex; justify-content: space-between; margin-top: 4px; font-size: 13px; color: #9fabac; }
 #count { text-align: center; font-size: 72px; line-height: 1; font-weight: 600; min-height: 72px; }
-#hint { text-align: center; font-size: 15px; color: #9fabac; }
+#hint, #streak { height: 30px; line-height: 30px; text-align: center; font-size: 15px; color: #9fabac; }
+#streak.on { font-size: 26px; font-weight: 600; color: #41dd87; }
+[hidden] { display: none; }
 #bottom button { flex: auto; padding: 0 8px; font-size: 15px; }
 
 #popup { width: calc(100vw - 24px); max-width: 520px; max-height: calc(100dvh - 24px); margin: auto; overflow-y: auto; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); outline: 0; }
@@ -92,6 +98,7 @@ i.early { background: var(--early); } i.late { background: var(--late); } i.onti
   <div><div id="leds"></div><div class="ends"><span>early</span><span>on time</span><span>late</span></div></div>
   <div id="count"></div>
   <div id="hint">Tap here once for every arrow</div>
+  <div id="streak" hidden></div>
 </div>
 <div class="row" id="bottom">
   <button id="sound"></button>
@@ -109,6 +116,7 @@ i.early { background: var(--early); } i.late { background: var(--late); } i.onti
 
 <script src="core.js"></script>
 <script src="audio.js"></script>
+<script src="hit.js"></script>
 <script>
 // Phone version: one pad to tap. The chords and the strum direction follow the lesson.
 const $ = (id) => document.getElementById(id);
@@ -179,10 +187,13 @@ async function start() {
   player.ctx.resume(); // phones allow sound only if this runs right inside the tap
   resetRows();
   showLed(null);
+  Hit.start(lesson === CALIBRATION);
   $('go').textContent = 'Wait';
   run = { zero: await player.play(plan), hits: [], extra: 0, waiting: [] };
   starting = false;
   $('go').textContent = 'Stop';
+  $('hint').hidden = true;
+  $('streak').hidden = false;
 }
 function stop() {
   if (run) player.stop();
@@ -190,6 +201,9 @@ function stop() {
   idle();
 }
 function idle() {
+  Hit.start();
+  $('hint').hidden = false;
+  $('streak').hidden = true;
   $('go').textContent = 'Start';
   $('count').textContent = '';
   line.remove();
@@ -204,22 +218,24 @@ $('pad').addEventListener('pointerdown', (ev) => {
   if (store.sound) player.strum(near.chord, near.dir === 'U');
   if (!run) return;
   const i = Core.match(plan, run.hits, t);
-  if (i < 0) { if (t > 0 && t < plan.total) run.extra++; return; }
+  if (i < 0) { if (t > 0 && t < plan.total) { run.extra++; run.waiting.push({ extra: true }); } return; }
   const e = plan.events[i], err = (t - e.t) * 1000;
   run.hits[i] = { err, chordOk: true, dirOk: true };
-  run.waiting.push({ e, err });
+  run.waiting.push({ e, err, i });
 });
 $('pad').addEventListener('click', () => { if (!run && !starting) player.ctx.resume(); });
 
 // Silent bars hold the marks back, so your eyes cannot help.
 function reveal() {
-  for (const { e, err } of run.waiting) {
+  for (const { e, err, i, extra } of run.waiting) {
+    if (extra) { Hit.miss(); continue; }
     showLed(err);
-    if (shown[e.bar % 2] !== e.bar) continue;
+    const slot = shown[e.bar % 2] === e.bar ? rows[e.bar % 2].querySelectorAll('.slot')[e.slot] : null;
     const dot = document.createElement('i');
     dot.className = kind(err);
     dot.style.left = `${50 + (err / 1000 / (plan.bar / e.slots)) * 100}%`;
-    rows[e.bar % 2].querySelectorAll('.spread')[e.slot].append(dot);
+    slot?.querySelector('.spread').append(dot);
+    Hit.judge(run.hits, i, err, true, slot, dot);
   }
   run.waiting = [];
 }
@@ -235,7 +251,7 @@ function frame() {
   if (t / plan.bar - b >= 0.5) drawRow(b + 1); // keep the last bar and its marks for two beats
   const quiet = t >= 0 && plan.bars[b].silent;
   if (quiet) showLed(null);
-  else if (run.waiting.length) reveal();
+  else { reveal(); Hit.passed(plan, run.hits, t); }
 
   const beat = Math.floor(t / plan.beat);
   $('count').textContent = quiet || beat < -4 || t >= plan.total ? '' : ((beat % 4) + 4) % 4 + 1;
@@ -248,7 +264,8 @@ function frame() {
 // ---------- End of a run ----------
 function finish() {
   reveal();
-  const { hits, extra } = run;
+  const { hits, extra } = run, streak = Hit.best();
+  const praise = Hit.praise(store.runs.filter((r) => r.id === lesson.id).map((r) => r.streak));
   run = null;
   idle();
   const s = { ...Core.score(plan, hits, extra), atChord: null }; // nobody changes chords here
@@ -259,7 +276,7 @@ function finish() {
   const advice = Core.advise(s, plan.bpm, lesson.bpm, lesson.oneKey);
   if (s.sd !== null) {
     store.lastSd[id] = s.sd;
-    store.runs.push({ id: lesson.id, bpm: plan.bpm, sd: s.sd, lean: s.lean, hit: 1 - s.missed / s.n, sec: plan.total, pass: advice.pass === true, at: Date.now() });
+    store.runs.push({ id: lesson.id, streak, bpm: plan.bpm, sd: s.sd, lean: s.lean, hit: 1 - s.missed / s.n, sec: plan.total, pass: advice.pass === true, at: Date.now() });
     store.runs = store.runs.slice(-10000);
     save();
   }
@@ -269,7 +286,7 @@ function finish() {
   const next = LESSONS[LESSONS.indexOf(lesson) + 1];
   if (next && advice.pass !== false) buttons.push([`Next: ${next.name}`, () => openLesson(next)]);
   if (store.offset === null) buttons.push(['Calibrate', calibrate]);
-  showPopup(advice.pass === null ? 'Nice, you played to the end' : advice.pass ? 'Passed' : 'Not steady yet', stats, good, tips, [...buttons, ['Close', () => {}]]);
+  showPopup(advice.pass === null ? 'Nice, you played to the end' : advice.pass ? 'Passed' : 'Not steady yet', stats, [...good, ...praise], tips, [...buttons, ['Close', () => {}]]);
 }
 
 // The middle error is the constant delay from the screen, the sound and your tapping habit.
